@@ -56,6 +56,9 @@ public class Aula {
     @Column(name = "gravacao_nome_original")
     private String gravacaoNomeOriginal;
 
+    @Column(name = "gravacao_daily_id", unique = true)
+    private String gravacaoDailyId;
+
     @Column(name = "gravacao_data_envio")
     private LocalDateTime gravacaoDataEnvio;
 

@@ -27,11 +27,15 @@ public class MatriculaController {
 
     private final MatriculaService matriculaService;
 
-    // Prazo configurável. O valor padrão é 24 horas.
+    // Prazo configurável para cancelamento.
+    // Padrão: 24 horas.
     @Value("${enaula.cancelamento.horas-antecedencia:24}")
     private int horasAntecedenciaParaCancelar;
 
-    // Aluno solicita matrícula.
+    // =========================================
+    // ALUNO SOLICITA MATRÍCULA
+    // =========================================
+
     @PostMapping("/aulas/{aulaId}/matriculas")
     public ResponseEntity<MatriculaResponseDTO> solicitar(
             @PathVariable Long aulaId,
@@ -42,7 +46,24 @@ public class MatriculaController {
                 .body(matriculaService.solicitar(aulaId, aluno));
     }
 
-    // Professor lista as solicitações pendentes da própria aula.
+    // =========================================
+    // ALUNO CONSULTA SUAS MATRÍCULAS
+    // HU18 - MINHAS MATRÍCULAS
+    // =========================================
+
+    @GetMapping("/matriculas/minhas")
+    public ResponseEntity<List<MatriculaResponseDTO>> listarMinhasMatriculas(
+            @AuthenticationPrincipal Aluno aluno) {
+
+        return ResponseEntity.ok(
+                matriculaService.listarMinhasMatriculas(aluno)
+        );
+    }
+
+    // =========================================
+    // PROFESSOR CONSULTA MATRÍCULAS PENDENTES
+    // =========================================
+
     @GetMapping("/aulas/{aulaId}/matriculas/pendentes")
     public ResponseEntity<List<MatriculaResponseDTO>> listarPendentes(
             @PathVariable Long aulaId,
@@ -53,7 +74,10 @@ public class MatriculaController {
         );
     }
 
-    // Professor aceita uma solicitação.
+    // =========================================
+    // PROFESSOR ACEITA MATRÍCULA
+    // =========================================
+
     @PatchMapping("/matriculas/{matriculaId}/aceitar")
     public ResponseEntity<MatriculaResponseDTO> aceitar(
             @PathVariable Long matriculaId,
@@ -64,7 +88,10 @@ public class MatriculaController {
         );
     }
 
-    // Professor recusa uma solicitação.
+    // =========================================
+    // PROFESSOR RECUSA MATRÍCULA
+    // =========================================
+
     @PatchMapping("/matriculas/{matriculaId}/recusar")
     public ResponseEntity<MatriculaResponseDTO> recusar(
             @PathVariable Long matriculaId,
@@ -80,7 +107,10 @@ public class MatriculaController {
         );
     }
 
-    // Aluno cancela a própria matrícula.
+    // =========================================
+    // ALUNO CANCELA MATRÍCULA
+    // =========================================
+
     @PatchMapping("/matriculas/{matriculaId}/cancelar")
     public ResponseEntity<String> cancelar(
             @PathVariable Long matriculaId,
@@ -95,7 +125,10 @@ public class MatriculaController {
         return ResponseEntity.ok(mensagem);
     }
 
-    // Aluno consulta as próprias notificações.
+    // =========================================
+    // ALUNO CONSULTA NOTIFICAÇÕES
+    // =========================================
+
     @GetMapping("/notificacoes/minhas")
     public ResponseEntity<List<NotificacaoResponseDTO>> minhasNotificacoes(
             @AuthenticationPrincipal Aluno aluno) {
@@ -105,7 +138,10 @@ public class MatriculaController {
         );
     }
 
-    // Professor consulta todas as matrículas da aula, incluindo histórico.
+    // =========================================
+    // PROFESSOR CONSULTA TODAS AS MATRÍCULAS
+    // =========================================
+
     @GetMapping("/aulas/{aulaId}/matriculas")
     public ResponseEntity<List<MatriculaResponseDTO>> listarTodasDaAula(
             @PathVariable Long aulaId,

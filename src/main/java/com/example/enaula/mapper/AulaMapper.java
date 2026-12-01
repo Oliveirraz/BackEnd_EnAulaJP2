@@ -1,3 +1,4 @@
+
 package com.example.enaula.mapper;
 
 import com.example.enaula.dto.AulaRequestDTO;
@@ -29,6 +30,7 @@ public class AulaMapper {
         aula.setModalidade(dto.modalidade());
         aula.setFormato(dto.formato());
         aula.setValorAula(dto.valorAula());
+
         aula.setQuantidadeParticipantes(
                 dto.quantidadeParticipantes()
         );
@@ -36,9 +38,7 @@ public class AulaMapper {
         return aula;
     }
 
-    public AulaResponseDTO toResponseDTO(
-            Aula aula
-    ) {
+    public AulaResponseDTO toResponseDTO(Aula aula) {
 
         Integer participantes =
                 aula.getQuantidadeParticipantes();
@@ -49,14 +49,17 @@ public class AulaMapper {
                 && participantes != null
                 && participantes > 0) {
 
-            valorPorAluno =
-                    aula.getValorAula()
-                            .divide(
-                                    BigDecimal.valueOf(participantes),
-                                    2,
-                                    RoundingMode.HALF_UP
-                            );
+            valorPorAluno = aula.getValorAula().divide(
+                    BigDecimal.valueOf(participantes),
+                    2,
+                    RoundingMode.HALF_UP
+            );
         }
+
+        // Verifica se a aula possui uma gravação salva.
+        boolean gravacaoDisponivel =
+                aula.getGravacaoChaveObjeto() != null
+                        && !aula.getGravacaoChaveObjeto().isBlank();
 
         return new AulaResponseDTO(
                 aula.getId(),
@@ -71,7 +74,8 @@ public class AulaMapper {
                 aula.getValorAula(),
                 participantes,
                 valorPorAluno,
-                aula.getSalaUrl()
+                aula.getSalaUrl(),
+                gravacaoDisponivel
         );
     }
 }

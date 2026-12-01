@@ -21,7 +21,8 @@ public record AulaResponseDTO(
         BigDecimal valorAula,
         Integer quantidadeParticipantes,
         BigDecimal valorPorAluno,
-        String salaUrl
+        String salaUrl,
+        boolean gravacaoDisponivel
 
 ) {
 }
