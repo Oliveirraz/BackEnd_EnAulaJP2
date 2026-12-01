@@ -469,7 +469,6 @@ public class AulaService {
     // HU014 / HU015 - INICIAR AULA ONLINE COM GRAVAÇÃO
     // =====================================================
 
-
     public AulaResponseDTO iniciarAula(
             Long id,
             Professor professor
@@ -484,9 +483,7 @@ public class AulaService {
             );
         }
 
-        boolean salaCriadaAgora = false;
-
-        // Cria a sala privada somente se ela ainda não existir.
+        // Cria a sala somente se ainda não existir.
         if (aula.getSalaUrl() == null
                 || aula.getSalaUrl().isBlank()) {
 
@@ -508,8 +505,6 @@ public class AulaService {
             aula.setSalaNome(sala.name());
 
             aula = aulaRepository.save(aula);
-
-            salaCriadaAgora = true;
         }
 
         if (aula.getSalaNome() == null
@@ -520,6 +515,7 @@ public class AulaService {
             );
         }
 
+        // Busca todas as matrículas aceitas.
         List<Matricula> matriculasAceitas =
                 matriculaRepository
                         .findAllByAulaAndStatusOrderByDataSolicitacaoAsc(
@@ -527,80 +523,69 @@ public class AulaService {
                                 StatusMatricula.ACEITA
                         );
 
-        System.out.println(
-                "Aula " + aula.getId()
-                        + " - matrículas aceitas: "
-                        + matriculasAceitas.size()
-        );
+        String nomeMateria = aula.getMateria().getNome();
 
-        /*
-         * Cada aluno recebe seu próprio token.
-         * Não enviar apenas a URL da sala privada.
-         */
-        if (salaCriadaAgora) {
+        // Envia um link individual para cada aluno.
+        for (Matricula matricula : matriculasAceitas) {
 
-            String nomeMateria = aula.getMateria().getNome();
+            Aluno aluno = matricula.getAluno();
 
-            for (Matricula matricula : matriculasAceitas) {
+            if (aluno == null
+                    || aluno.getEmail() == null
+                    || aluno.getEmail().isBlank()) {
+                continue;
+            }
 
-                Aluno aluno = matricula.getAluno();
+            try {
 
-                if (aluno == null
-                        || aluno.getEmail() == null
-                        || aluno.getEmail().isBlank()) {
-                    continue;
-                }
+                String tokenAluno = dailyService.gerarToken(
+                        aula.getSalaNome(),
+                        aluno.getNome(),
+                        false
+                );
 
-                try {
+                String linkIndividual = dailyService.gerarLinkEntrada(
+                        aula.getSalaUrl(),
+                        tokenAluno
+                );
 
-                    String tokenAluno = dailyService.gerarToken(
-                            aula.getSalaNome(),
-                            aluno.getNome(),
-                            false
-                    );
+                String assunto =
+                        "Link da aula online - " + nomeMateria;
 
-                    String linkIndividual = dailyService.gerarLinkEntrada(
-                            aula.getSalaUrl(),
-                            tokenAluno
-                    );
+                String mensagem =
+                        "Olá, " + aluno.getNome() + "!\n\n"
+                                + "Sua matrícula foi aceita e o acesso "
+                                + "à sala virtual está disponível.\n\n"
+                                + "Matéria: " + nomeMateria + "\n"
+                                + "Data: " + aula.getData() + "\n"
+                                + "Horário: " + aula.getHorario() + "\n\n"
+                                + "Acesse a sala pelo seu link individual:\n\n"
+                                + linkIndividual + "\n\n"
+                                + "Este link contém seu acesso pessoal "
+                                + "à sala virtual.\n\n"
+                                + "Equipe EnAula";
 
-                    String assunto =
-                            "Link da aula online - " + nomeMateria;
+                emailService.enviarEmail(
+                        aluno.getEmail(),
+                        assunto,
+                        mensagem
+                );
 
-                    String mensagem =
-                            "Olá, " + aluno.getNome() + "!\n\n"
-                                    + "Sua matrícula foi aceita e a sala "
-                                    + "virtual da aula foi criada.\n\n"
-                                    + "Matéria: " + nomeMateria + "\n"
-                                    + "Data: " + aula.getData() + "\n"
-                                    + "Horário: " + aula.getHorario() + "\n\n"
-                                    + "Acesse a sala pelo seu link individual:\n\n"
-                                    + linkIndividual + "\n\n"
-                                    + "Este link contém seu acesso pessoal "
-                                    + "à sala virtual.\n\n"
-                                    + "Equipe EnAula";
+            } catch (Exception e) {
 
-                    emailService.enviarEmail(
-                            aluno.getEmail(),
-                            assunto,
-                            mensagem
-                    );
-
-                } catch (Exception e) {
-
-                    System.err.println(
-                            "Não foi possível gerar ou enviar o link "
-                                    + "para o aluno "
-                                    + aluno.getId()
-                                    + ": "
-                                    + e.getMessage()
-                    );
-                }
+                System.err.println(
+                        "Não foi possível gerar ou enviar o link "
+                                + "para o aluno "
+                                + aluno.getId()
+                                + ": "
+                                + e.getMessage()
+                );
             }
         }
 
         return aulaMapper.toResponseDTO(aula);
     }
+
 
 
     /**
