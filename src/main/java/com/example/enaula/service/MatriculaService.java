@@ -1,7 +1,6 @@
 
 package com.example.enaula.service;
 
-
 import com.example.enaula.dto.MatriculaResponseDTO;
 import com.example.enaula.dto.NotificacaoResponseDTO;
 import com.example.enaula.entity.*;
@@ -30,7 +29,10 @@ public class MatriculaService {
     private final NotificacaoRepository notificacaoRepository;
     private final EmailService emailService;
 
-    // Aluno solicita matrícula em uma aula.
+    // =========================================
+    // ALUNO SOLICITA MATRÍCULA
+    // =========================================
+
     @Transactional
     public MatriculaResponseDTO solicitar(
             Long aulaId,
@@ -38,6 +40,7 @@ public class MatriculaService {
 
         if (alunoAutenticado == null
                 || alunoAutenticado.getId() == null) {
+
             throw new AccessDeniedException(
                     "Apenas alunos autenticados podem solicitar matrícula"
             );
@@ -61,6 +64,7 @@ public class MatriculaService {
         }
 
         Matricula matricula = new Matricula();
+
         matricula.setAula(aula);
         matricula.setAluno(aluno);
         matricula.setStatus(StatusMatricula.PENDENTE);
@@ -68,7 +72,43 @@ public class MatriculaService {
         return toDTO(matriculaRepository.save(matricula));
     }
 
-    // Monitor consulta solicitações pendentes da própria aula.
+    // =========================================
+    // ALUNO CONSULTA SUAS MATRÍCULAS
+    // HU18 - MINHAS MATRÍCULAS
+    // =========================================
+
+    @Transactional(readOnly = true)
+    public List<MatriculaResponseDTO> listarMinhasMatriculas(
+            Aluno alunoAutenticado) {
+
+        if (alunoAutenticado == null
+                || alunoAutenticado.getId() == null) {
+
+            throw new AccessDeniedException(
+                    "Apenas alunos autenticados podem consultar suas matrículas"
+            );
+        }
+
+        // Busca o aluno autenticado no banco.
+        Aluno aluno = alunoRepository
+                .findById(alunoAutenticado.getId())
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Aluno não encontrado")
+                );
+
+        // Busca todas as matrículas pertencentes a esse aluno.
+        // Inclui pendentes, aceitas, recusadas e canceladas.
+        return matriculaRepository
+                .findAllByAlunoOrderByDataSolicitacaoDesc(aluno)
+                .stream()
+                .map(this::toDTO)
+                .toList();
+    }
+
+    // =========================================
+    // PROFESSOR CONSULTA MATRÍCULAS PENDENTES
+    // =========================================
+
     @Transactional(readOnly = true)
     public List<MatriculaResponseDTO> listarPendentes(
             Long aulaId,
@@ -88,7 +128,10 @@ public class MatriculaService {
                 .toList();
     }
 
-    // Monitor aceita a matrícula.
+    // =========================================
+    // PROFESSOR ACEITA MATRÍCULA
+    // =========================================
+
     @Transactional
     public MatriculaResponseDTO aceitar(
             Long matriculaId,
@@ -124,7 +167,10 @@ public class MatriculaService {
         return toDTO(salva);
     }
 
-    // Monitor recusa a matrícula e informa o motivo.
+    // =========================================
+    // PROFESSOR RECUSA MATRÍCULA
+    // =========================================
+
     @Transactional
     public MatriculaResponseDTO recusar(
             Long matriculaId,
@@ -178,13 +224,17 @@ public class MatriculaService {
         return toDTO(salva);
     }
 
-    // Aluno consulta as próprias notificações.
+    // =========================================
+    // ALUNO CONSULTA NOTIFICAÇÕES
+    // =========================================
+
     @Transactional(readOnly = true)
     public List<NotificacaoResponseDTO> minhasNotificacoes(
             Aluno alunoAutenticado) {
 
         if (alunoAutenticado == null
                 || alunoAutenticado.getId() == null) {
+
             throw new AccessDeniedException(
                     "Apenas alunos autenticados podem consultar notificações"
             );
@@ -209,7 +259,12 @@ public class MatriculaService {
                 .toList();
     }
 
+    // =========================================
+    // VALIDAÇÕES DO PROFESSOR
+    // =========================================
+
     private void validarMonitorAutenticado(Professor monitor) {
+
         if (monitor == null || monitor.getId() == null) {
             throw new AccessDeniedException(
                     "Apenas o monitor autenticado pode executar esta operação"
@@ -249,6 +304,7 @@ public class MatriculaService {
 
         if (!matricula.getAula().getProfessor()
                 .getId().equals(monitor.getId())) {
+
             throw new AccessDeniedException(
                     "Você não é o monitor responsável por esta matrícula"
             );
@@ -258,12 +314,17 @@ public class MatriculaService {
     }
 
     private void validarPendente(Matricula matricula) {
+
         if (matricula.getStatus() != StatusMatricula.PENDENTE) {
             throw new IllegalArgumentException(
                     "Esta solicitação já foi decidida"
             );
         }
     }
+
+    // =========================================
+    // CRIAÇÃO DE NOTIFICAÇÃO
+    // =========================================
 
     private void criarNotificacao(
             Matricula matricula,
@@ -278,30 +339,65 @@ public class MatriculaService {
         notificacaoRepository.save(notificacao);
     }
 
+    // =========================================
+    // CONVERSÃO PARA DTO
+    // =========================================
+
     private MatriculaResponseDTO toDTO(Matricula matricula) {
+
+        Aula aula = matricula.getAula();
+
         return new MatriculaResponseDTO(
+
                 matricula.getId(),
-                matricula.getAula().getId(),
-                matricula.getAula().getMateria().getNome(),
+
+                aula.getId(),
+
+                aula.getMateria().getNome(),
+
                 matricula.getAluno().getId(),
+
                 matricula.getAluno().getNome(),
+
                 matricula.getAluno().getEmail(),
+
                 matricula.getStatus(),
+
                 matricula.getMotivoRecusa(),
+
                 matricula.getDataSolicitacao(),
-                matricula.getDataDecisao()
+
+                matricula.getDataDecisao(),
+
+                // Nome do professor responsável.
+                aula.getProfessor().getNome(),
+
+                // Data da aula.
+                aula.getData(),
+
+                // Horário da aula.
+                aula.getHorario(),
+
+                // Modalidade: ONLINE ou PRESENCIAL.
+                aula.getModalidade() != null
+                        ? aula.getModalidade().name()
+                        : null,
+
+                // Valor cadastrado para a aula.
+                aula.getValorAula()
         );
     }
 
+    // =========================================
+    // ALUNO CANCELA MATRÍCULA
+    // =========================================
 
-    // Aluno cancela a própria matrícula.
     @Transactional
     public String cancelar(
             Long matriculaId,
             Aluno alunoAutenticado,
             int horasAntecedencia) {
 
-        // Verifica se existe um aluno autenticado.
         if (alunoAutenticado == null
                 || alunoAutenticado.getId() == null) {
 
@@ -310,7 +406,6 @@ public class MatriculaService {
             );
         }
 
-        // Busca o aluno no banco de dados.
         Aluno aluno = alunoRepository
                 .findById(alunoAutenticado.getId())
                 .orElseThrow(() ->
@@ -319,7 +414,6 @@ public class MatriculaService {
                         )
                 );
 
-        // Busca a matrícula pertencente especificamente a esse aluno.
         Matricula matricula = matriculaRepository
                 .findByIdAndAluno(matriculaId, aluno)
                 .orElseThrow(() ->
@@ -328,7 +422,6 @@ public class MatriculaService {
                         )
                 );
 
-        // Só permite cancelar matrículas pendentes ou aceitas.
         if (matricula.getStatus() != StatusMatricula.PENDENTE
                 && matricula.getStatus() != StatusMatricula.ACEITA) {
 
@@ -337,7 +430,6 @@ public class MatriculaService {
             );
         }
 
-        // Obtém a data e o horário de início da aula.
         Aula aula = matricula.getAula();
 
         LocalDateTime inicioAula = LocalDateTime.of(
@@ -345,40 +437,38 @@ public class MatriculaService {
                 aula.getHorario()
         );
 
-        // Calcula o limite para cancelamento com possibilidade de reembolso.
         LocalDateTime limiteCancelamento =
                 inicioAula.minusHours(horasAntecedencia);
 
         LocalDateTime agora = LocalDateTime.now();
 
-        // Não permite cancelar depois que a aula começou.
         if (!agora.isBefore(inicioAula)) {
             throw new IllegalArgumentException(
                     "Não é possível cancelar a matrícula depois do início da aula"
             );
         }
 
-        // Verifica se o cancelamento está dentro do prazo.
         boolean dentroDoPrazo =
                 !agora.isAfter(limiteCancelamento);
 
-        // Atualiza o status da matrícula.
         matricula.setStatus(StatusMatricula.CANCELADA);
         matricula.setDataDecisao(agora);
 
         Matricula matriculaSalva =
                 matriculaRepository.save(matricula);
 
-        // Prepara a mensagem para o aluno.
         String nomeMateria = aula.getMateria().getNome();
 
         String mensagem;
 
         if (dentroDoPrazo) {
+
             mensagem = "Sua matrícula na aula de "
                     + nomeMateria
                     + " foi cancelada dentro do prazo permitido.";
+
         } else {
+
             mensagem = "Sua matrícula na aula de "
                     + nomeMateria
                     + " foi cancelada fora do prazo de "
@@ -386,10 +476,8 @@ public class MatriculaService {
                     + " horas. Este cancelamento não gera reembolso.";
         }
 
-        // Registra uma notificação para o aluno.
         criarNotificacao(matriculaSalva, mensagem);
 
-        // Envia um e-mail informativo ao aluno.
         emailService.enviarEmail(
                 aluno.getEmail(),
                 "Cancelamento de matrícula - EnAula",
@@ -401,7 +489,10 @@ public class MatriculaService {
         return mensagem;
     }
 
-    // Professor consulta todas as matrículas da própria aula, mantendo o histórico.
+    // =========================================
+    // PROFESSOR CONSULTA TODAS AS MATRÍCULAS
+    // =========================================
+
     @Transactional(readOnly = true)
     public List<MatriculaResponseDTO> listarTodasDaAula(
             Long aulaId,
@@ -417,5 +508,4 @@ public class MatriculaService {
                 .map(this::toDTO)
                 .toList();
     }
-
 }

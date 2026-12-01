@@ -1,7 +1,9 @@
+
 package com.example.enaula.service;
 
 import com.example.enaula.dto.AulaRequestDTO;
 import com.example.enaula.dto.AulaResponseDTO;
+import com.example.enaula.dto.daily.DailyJoinResponseDTO;
 import com.example.enaula.dto.daily.DailyRoomResponseDTO;
 import com.example.enaula.entity.*;
 import com.example.enaula.exception.ResourceNotFoundException;
@@ -30,6 +32,8 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.net.HttpURLConnection;
+import java.net.URI;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
@@ -51,8 +55,6 @@ public class AulaService {
     @Value("${minio.bucket.gravacoes}")
     private String bucketGravacoes;
 
-    // Endereço público utilizado para gerar os links
-// que serão enviados aos alunos por e-mail.
     @Value("${minio.public-url:${minio.url:http://localhost:9000}}")
     private String minioPublicUrl;
 
@@ -62,11 +64,9 @@ public class AulaService {
     @Value("${minio.secret-key:minioadmin}")
     private String minioSecretKey;
 
-    // Validade do link de download: 24 horas.
     @Value("${enaula.gravacao.link-validade-segundos:86400}")
     private int validadeLinkGravacaoSegundos;
 
-    // HU024: prazo de retenção das gravações.
     @Value("${enaula.gravacao.retencao-dias:30}")
     private long diasRetencaoGravacao;
 
@@ -76,8 +76,7 @@ public class AulaService {
     );
 
     private static final long TAMANHO_MAXIMO_GRAVACAO =
-            500 * 1024 * 1024; // 500MB
-
+            500L * 1024 * 1024;
 
     // =====================================================
     // CADASTRAR AULA
@@ -105,7 +104,6 @@ public class AulaService {
         );
     }
 
-
     // =====================================================
     // LISTAR AULAS
     // =====================================================
@@ -117,7 +115,6 @@ public class AulaService {
                 .map(aulaMapper::toResponseDTO)
                 .toList();
     }
-
 
     // =====================================================
     // BUSCAR AULA POR ID
@@ -132,7 +129,6 @@ public class AulaService {
                 buscarEValidarPosse(id, professor)
         );
     }
-
 
     // =====================================================
     // ATUALIZAR AULA
@@ -163,7 +159,6 @@ public class AulaService {
         aula.setModalidade(dto.modalidade());
         aula.setFormato(dto.formato());
         aula.setValorAula(dto.valorAula());
-
         aula.setQuantidadeParticipantes(
                 dto.quantidadeParticipantes()
         );
@@ -172,7 +167,6 @@ public class AulaService {
                 aulaRepository.save(aula)
         );
     }
-
 
     // =====================================================
     // DELETAR AULA
@@ -187,7 +181,6 @@ public class AulaService {
                 buscarEValidarPosse(id, professor)
         );
     }
-
 
     // =====================================================
     // VALIDAR CONFLITO DE HORÁRIO
@@ -212,9 +205,7 @@ public class AulaService {
         }
 
         LocalTime horarioInicio = dto.horario();
-
-        LocalTime horarioFim =
-                horarioInicio.plusHours(dto.duracao());
+        LocalTime horarioFim = horarioInicio.plusHours(dto.duracao());
 
         if (!horarioFim.isAfter(horarioInicio)) {
             throw new IllegalArgumentException(
@@ -233,13 +224,10 @@ public class AulaService {
                         || !aula.getId().equals(idIgnorado))
                 .anyMatch(aula -> {
 
-                    LocalTime inicioExistente =
-                            aula.getHorario();
+                    LocalTime inicioExistente = aula.getHorario();
 
                     LocalTime fimExistente =
-                            inicioExistente.plusHours(
-                                    aula.getDuracao()
-                            );
+                            inicioExistente.plusHours(aula.getDuracao());
 
                     return horarioInicio.isBefore(fimExistente)
                             && inicioExistente.isBefore(horarioFim);
@@ -253,7 +241,6 @@ public class AulaService {
         }
     }
 
-
     // =====================================================
     // VALIDAR FORMATO E PARTICIPANTES
     // =====================================================
@@ -262,8 +249,7 @@ public class AulaService {
             AulaRequestDTO dto
     ) {
 
-        Integer participantes =
-                dto.quantidadeParticipantes();
+        Integer participantes = dto.quantidadeParticipantes();
 
         if (participantes == null) {
             throw new IllegalArgumentException(
@@ -287,7 +273,6 @@ public class AulaService {
             );
         }
     }
-
 
     // =====================================================
     // VALIDAR VALOR MÍNIMO
@@ -323,8 +308,118 @@ public class AulaService {
             );
         }
     }
+    @Transactional
+    public DailyJoinResponseDTO gerarLinkEntradaAula(
+            Long id,
+            Object principal
+    ) {
 
+        Aula aula = aulaRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Aula não encontrada."
+                ));
 
+        if (aula.getModalidade() != Modalidade.ONLINE) {
+            throw new IllegalArgumentException(
+                    "Esta aula não possui modalidade online."
+            );
+        }
+
+        boolean ehProfessor = false;
+        String nomeParticipante;
+        String papel;
+
+        if (principal instanceof Professor professor) {
+
+            if (aula.getProfessor() == null
+                    || !aula.getProfessor().getId()
+                    .equals(professor.getId())) {
+
+                throw new AccessDeniedException(
+                        "Você não tem permissão para entrar como professor nesta aula."
+                );
+            }
+
+            ehProfessor = true;
+            nomeParticipante = professor.getNome();
+            papel = "PROFESSOR";
+
+        } else if (principal instanceof Aluno aluno) {
+
+            boolean matriculaAceita = matriculaRepository
+                    .findAllByAulaAndStatusOrderByDataSolicitacaoAsc(
+                            aula,
+                            StatusMatricula.ACEITA
+                    )
+                    .stream()
+                    .anyMatch(matricula ->
+                            matricula.getAluno() != null
+                                    && matricula.getAluno().getId()
+                                    .equals(aluno.getId())
+                    );
+
+            if (!matriculaAceita) {
+                throw new AccessDeniedException(
+                        "Somente alunos com matrícula aceita podem entrar na aula."
+                );
+            }
+
+            nomeParticipante = aluno.getNome();
+            papel = "ALUNO";
+
+        } else {
+
+            throw new AccessDeniedException(
+                    "Usuário não autorizado a entrar nesta aula."
+            );
+        }
+
+        // Cria a sala caso ainda não exista.
+        if (aula.getSalaUrl() == null
+                || aula.getSalaUrl().isBlank()) {
+
+            if (!ehProfessor) {
+                throw new IllegalStateException(
+                        "A sala ainda não foi criada pelo professor."
+                );
+            }
+
+            DailyRoomResponseDTO sala =
+                    dailyService.criarSalaComGravacao();
+
+            aula.setSalaUrl(sala.url());
+            aula.setSalaNome(sala.name());
+
+            aulaRepository.save(aula);
+        }
+
+        String nomeSala = aula.getSalaNome();
+
+        if (nomeSala == null || nomeSala.isBlank()) {
+            throw new IllegalStateException(
+                    "O nome da sala Daily não está cadastrado."
+            );
+        }
+
+        // Cada participante recebe seu próprio token.
+        String token = dailyService.gerarToken(
+                nomeSala,
+                nomeParticipante,
+                ehProfessor
+        );
+
+        String linkIndividual = dailyService.gerarLinkEntrada(
+                aula.getSalaUrl(),
+                token
+        );
+
+        return new DailyJoinResponseDTO(
+                linkIndividual,
+                nomeSala,
+                nomeParticipante,
+                papel
+        );
+    }
     // =====================================================
     // BUSCAR E VALIDAR POSSE DA AULA
     // =====================================================
@@ -351,7 +446,6 @@ public class AulaService {
         return aula;
     }
 
-
     // =====================================================
     // VALIDAR MATÉRIA DO PROFESSOR
     // =====================================================
@@ -371,10 +465,10 @@ public class AulaService {
         }
     }
 
+    // =====================================================
+    // HU014 / HU015 - INICIAR AULA ONLINE COM GRAVAÇÃO
+    // =====================================================
 
-    // =====================================================
-    // INICIAR AULA ONLINE
-    // =====================================================
 
     public AulaResponseDTO iniciarAula(
             Long id,
@@ -390,23 +484,39 @@ public class AulaService {
             );
         }
 
+        boolean salaCriadaAgora = false;
+
+        // Cria a sala privada somente se ela ainda não existir.
         if (aula.getSalaUrl() == null
                 || aula.getSalaUrl().isBlank()) {
 
             DailyRoomResponseDTO sala =
                     dailyService.criarSalaComGravacao();
 
+            if (sala == null
+                    || sala.url() == null
+                    || sala.url().isBlank()
+                    || sala.name() == null
+                    || sala.name().isBlank()) {
+
+                throw new IllegalStateException(
+                        "A Daily não retornou um link válido para a sala."
+                );
+            }
+
             aula.setSalaUrl(sala.url());
             aula.setSalaNome(sala.name());
 
             aula = aulaRepository.save(aula);
+
+            salaCriadaAgora = true;
         }
 
-        String linkAula = aula.getSalaUrl();
+        if (aula.getSalaNome() == null
+                || aula.getSalaNome().isBlank()) {
 
-        if (linkAula == null || linkAula.isBlank()) {
             throw new IllegalStateException(
-                    "Não foi possível obter o link da sala virtual."
+                    "O nome da sala Daily não está cadastrado."
             );
         }
 
@@ -423,56 +533,234 @@ public class AulaService {
                         + matriculasAceitas.size()
         );
 
-        for (Matricula matricula : matriculasAceitas) {
-
-            Aluno aluno = matricula.getAluno();
-
-            if (aluno == null
-                    || aluno.getEmail() == null
-                    || aluno.getEmail().isBlank()) {
-
-                System.out.println(
-                        "Matrícula sem aluno ou e-mail válido."
-                );
-
-                continue;
-            }
+        /*
+         * Cada aluno recebe seu próprio token.
+         * Não enviar apenas a URL da sala privada.
+         */
+        if (salaCriadaAgora) {
 
             String nomeMateria = aula.getMateria().getNome();
 
-            String assunto =
-                    "Link da aula online - " + nomeMateria;
+            for (Matricula matricula : matriculasAceitas) {
 
-            String mensagem =
-                    "Olá, " + aluno.getNome() + "!\n\n"
-                            + "Sua matrícula foi aceita e a aula online "
-                            + "foi iniciada.\n\n"
-                            + "Matéria: " + nomeMateria + "\n"
-                            + "Data: " + aula.getData() + "\n"
-                            + "Horário: " + aula.getHorario() + "\n\n"
-                            + "Acesse a sala virtual pelo link abaixo:\n"
-                            + linkAula + "\n\n"
-                            + "Até a aula!\n"
-                            + "Equipe EnAula";
+                Aluno aluno = matricula.getAluno();
 
-            System.out.println(
-                    "Solicitando envio do link para: "
-                            + aluno.getEmail()
-            );
+                if (aluno == null
+                        || aluno.getEmail() == null
+                        || aluno.getEmail().isBlank()) {
+                    continue;
+                }
 
-            emailService.enviarEmail(
-                    aluno.getEmail(),
-                    assunto,
-                    mensagem
-            );
+                try {
+
+                    String tokenAluno = dailyService.gerarToken(
+                            aula.getSalaNome(),
+                            aluno.getNome(),
+                            false
+                    );
+
+                    String linkIndividual = dailyService.gerarLinkEntrada(
+                            aula.getSalaUrl(),
+                            tokenAluno
+                    );
+
+                    String assunto =
+                            "Link da aula online - " + nomeMateria;
+
+                    String mensagem =
+                            "Olá, " + aluno.getNome() + "!\n\n"
+                                    + "Sua matrícula foi aceita e a sala "
+                                    + "virtual da aula foi criada.\n\n"
+                                    + "Matéria: " + nomeMateria + "\n"
+                                    + "Data: " + aula.getData() + "\n"
+                                    + "Horário: " + aula.getHorario() + "\n\n"
+                                    + "Acesse a sala pelo seu link individual:\n\n"
+                                    + linkIndividual + "\n\n"
+                                    + "Este link contém seu acesso pessoal "
+                                    + "à sala virtual.\n\n"
+                                    + "Equipe EnAula";
+
+                    emailService.enviarEmail(
+                            aluno.getEmail(),
+                            assunto,
+                            mensagem
+                    );
+
+                } catch (Exception e) {
+
+                    System.err.println(
+                            "Não foi possível gerar ou enviar o link "
+                                    + "para o aluno "
+                                    + aluno.getId()
+                                    + ": "
+                                    + e.getMessage()
+                    );
+                }
+            }
         }
 
         return aulaMapper.toResponseDTO(aula);
     }
 
 
+    /**
+     * Busca uma gravação concluída na Daily,
+     * baixa o arquivo e armazena no MinIO.
+     */
+    @Transactional
+    public AulaResponseDTO sincronizarGravacaoDaily(
+            Long id,
+            Professor professor
+    ) {
+
+        Aula aula = buscarEValidarPosse(id, professor);
+
+        if (aula.getModalidade() != Modalidade.ONLINE) {
+            throw new IllegalArgumentException(
+                    "Somente aulas online possuem gravação da Daily."
+            );
+        }
+
+        if (aula.getSalaNome() == null
+                || aula.getSalaNome().isBlank()) {
+
+            throw new IllegalStateException(
+                    "Esta aula ainda não possui uma sala Daily cadastrada."
+            );
+        }
+
+        // Procura uma gravação finalizada para a sala.
+        String recordingId =
+                dailyService.buscarIdUltimaGravacaoConcluida(
+                        aula.getSalaNome()
+                );
+
+        if (recordingId == null) {
+            throw new IllegalStateException(
+                    "A gravação ainda não está pronta na Daily. "
+                            + "Aguarde alguns minutos e tente novamente."
+            );
+        }
+
+        // Evita importar novamente a mesma gravação.
+        if (recordingId.equals(aula.getGravacaoDailyId())
+                && aula.getGravacaoChaveObjeto() != null
+                && !aula.getGravacaoChaveObjeto().isBlank()) {
+
+            return aulaMapper.toResponseDTO(aula);
+        }
+
+        String linkDownload =
+                dailyService.gerarLinkDownloadGravacao(recordingId);
+
+        HttpURLConnection conexao = null;
+
+        String chaveObjeto =
+                "aulas/" + id + "/daily-" + recordingId + ".mp4";
+
+        String nomeOriginal =
+                "gravacao-aula-" + id + ".mp4";
+
+        String chaveAnterior = aula.getGravacaoChaveObjeto();
+
+        try {
+
+            conexao = (HttpURLConnection)
+                    URI.create(linkDownload).toURL().openConnection();
+
+            conexao.setRequestMethod("GET");
+            conexao.setConnectTimeout(30000);
+            conexao.setReadTimeout(300000);
+
+            int statusHttp = conexao.getResponseCode();
+
+            if (statusHttp < 200 || statusHttp >= 300) {
+                throw new IllegalStateException(
+                        "A Daily não permitiu baixar o arquivo. HTTP "
+                                + statusHttp
+                );
+            }
+
+            long tamanho = conexao.getContentLengthLong();
+
+            if (tamanho > TAMANHO_MAXIMO_GRAVACAO) {
+                throw new IllegalStateException(
+                        "A gravação ultrapassa o limite de 500 MB "
+                                + "configurado no EnAula."
+                );
+            }
+
+            String tipoConteudo = conexao.getContentType();
+
+            if (tipoConteudo == null
+                    || !tipoConteudo.startsWith("video/")) {
+                tipoConteudo = "video/mp4";
+            }
+
+            if (tipoConteudo.contains("webm")) {
+
+                nomeOriginal = "gravacao-aula-" + id + ".webm";
+
+                chaveObjeto =
+                        "aulas/" + id + "/daily-" + recordingId + ".webm";
+            }
+
+            // Transfere diretamente o arquivo para o MinIO.
+            try (InputStream video = conexao.getInputStream()) {
+
+                PutObjectArgs.Builder objeto =
+                        PutObjectArgs.builder()
+                                .bucket(bucketGravacoes)
+                                .object(chaveObjeto)
+                                .contentType(tipoConteudo);
+
+                if (tamanho >= 0) {
+                    objeto.stream(video, tamanho, -1);
+                } else {
+                    objeto.stream(video, -1, 10 * 1024 * 1024);
+                }
+
+                minioClient.putObject(objeto.build());
+            }
+
+        } catch (Exception e) {
+
+            throw new RuntimeException(
+                    "Não foi possível importar a gravação da Daily para o MinIO.",
+                    e
+            );
+
+        } finally {
+
+            if (conexao != null) {
+                conexao.disconnect();
+            }
+        }
+
+        // Atualiza os dados da gravação no banco.
+        aula.setGravacaoChaveObjeto(chaveObjeto);
+        aula.setGravacaoNomeOriginal(nomeOriginal);
+        aula.setGravacaoDailyId(recordingId);
+        aula.setGravacaoDataEnvio(LocalDateTime.now());
+
+        Aula aulaSalva = aulaRepository.save(aula);
+
+        // Remove a gravação anterior somente depois do novo upload.
+        if (chaveAnterior != null
+                && !chaveAnterior.equals(chaveObjeto)) {
+
+            removerGravacaoSilenciosamente(chaveAnterior);
+        }
+
+        // Envia o e-mail para os alunos com matrícula aceita.
+        notificarAlunosSobreGravacao(aulaSalva);
+
+        return aulaMapper.toResponseDTO(aulaSalva);
+    }
+
+
     // =====================================================
-    // ENVIAR GRAVAÇÃO PARA O MINIO
+    // ENVIAR GRAVAÇÃO MANUAL PARA O MINIO
     // =====================================================
 
     @Transactional
@@ -485,9 +773,7 @@ public class AulaService {
         Aula aula = buscarEValidarPosse(id, professor);
 
         if (arquivo == null || arquivo.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "Arquivo vazio."
-            );
+            throw new IllegalArgumentException("Arquivo vazio.");
         }
 
         String tipoConteudo = arquivo.getContentType();
@@ -552,19 +838,19 @@ public class AulaService {
 
         Aula aulaSalva = aulaRepository.save(aula);
 
-        // Envia o link da gravação aos alunos matriculados.
         notificarAlunosSobreGravacao(aulaSalva);
 
         return aulaMapper.toResponseDTO(aulaSalva);
     }
 
+    // =====================================================
+    // NOTIFICAR ALUNOS SOBRE A GRAVAÇÃO
+    // =====================================================
+
     private void notificarAlunosSobreGravacao(Aula aula) {
 
         try {
 
-            // Cria um cliente utilizando o endereço público.
-            // O cliente principal continua usando o endereço local
-            // para fazer o upload da gravação.
             MinioClient clienteLinksPublicos =
                     MinioClient.builder()
                             .endpoint(minioPublicUrl)
@@ -574,7 +860,6 @@ public class AulaService {
                             )
                             .build();
 
-            // Gera o link temporário de download.
             String linkDownload =
                     clienteLinksPublicos.getPresignedObjectUrl(
                             GetPresignedObjectUrlArgs.builder()
@@ -585,7 +870,6 @@ public class AulaService {
                                     .build()
                     );
 
-            // Busca todos os alunos com matrícula aceita.
             List<Matricula> matriculasAceitas =
                     matriculaRepository
                             .findAllByAulaAndStatusOrderByDataSolicitacaoAsc(
@@ -634,7 +918,6 @@ public class AulaService {
         }
     }
 
-
     // =====================================================
     // REMOVER GRAVAÇÃO ANTIGA DO MINIO
     // =====================================================
@@ -654,11 +937,12 @@ public class AulaService {
 
         } catch (Exception e) {
 
-            // Não interrompe o envio de uma nova gravação
-            // caso a gravação antiga não possa ser removida.
+            System.err.println(
+                    "Não foi possível remover a gravação antiga: "
+                            + e.getMessage()
+            );
         }
     }
-
 
     // =====================================================
     // HU024 - BAIXAR GRAVAÇÃO
@@ -675,7 +959,6 @@ public class AulaService {
                         "Aula não encontrada"
                 ));
 
-        // Primeiro verifica a autorização do usuário.
         validarAcessoGravacao(aula, principal);
 
         if (aula.getGravacaoChaveObjeto() == null
@@ -686,7 +969,6 @@ public class AulaService {
             );
         }
 
-        // HU024: verifica o prazo de retenção.
         validarPrazoRetencaoGravacao(aula);
 
         String nomeArquivo = aula.getGravacaoNomeOriginal();
@@ -695,7 +977,6 @@ public class AulaService {
             nomeArquivo = "gravacao-aula-" + aula.getId() + ".mp4";
         }
 
-        // Evita caracteres que possam comprometer o cabeçalho.
         nomeArquivo = nomeArquivo
                 .replace("\"", "")
                 .replace("\r", "")
@@ -716,7 +997,6 @@ public class AulaService {
             );
 
             stream.transferTo(response.getOutputStream());
-
             response.flushBuffer();
 
         } catch (Exception e) {
@@ -728,19 +1008,15 @@ public class AulaService {
         }
     }
 
-
     // =====================================================
     // HU024 - VALIDAR PRAZO DE RETENÇÃO
     // =====================================================
 
     private void validarPrazoRetencaoGravacao(Aula aula) {
 
-        // Prioriza a data real de envio da gravação.
         LocalDateTime inicioRetencao =
                 aula.getGravacaoDataEnvio();
 
-        // Para gravações antigas sem data de envio,
-        // utiliza o término previsto da aula.
         if (inicioRetencao == null) {
 
             inicioRetencao = LocalDateTime.of(
@@ -760,7 +1036,6 @@ public class AulaService {
         }
     }
 
-
     // =====================================================
     // HU024 - VALIDAR ACESSO À GRAVAÇÃO
     // =====================================================
@@ -770,16 +1045,11 @@ public class AulaService {
             Object principal
     ) {
 
-        // ---------------------------------------------
-        // ACESSO DO PROFESSOR
-        // ---------------------------------------------
-
         if (principal instanceof Professor professor) {
 
             if (aula.getProfessor() != null
                     && aula.getProfessor().getId()
                     .equals(professor.getId())) {
-
                 return;
             }
 
@@ -787,11 +1057,6 @@ public class AulaService {
                     "Você não tem permissão para acessar essa gravação."
             );
         }
-
-
-        // ---------------------------------------------
-        // ACESSO DO ALUNO
-        // ---------------------------------------------
 
         if (principal instanceof Aluno aluno) {
 
@@ -814,13 +1079,11 @@ public class AulaService {
                 );
             }
 
-            // Calcula o término previsto da aula.
             LocalDateTime fimAula = LocalDateTime.of(
                     aula.getData(),
                     aula.getHorario()
             ).plusHours(aula.getDuracao());
 
-            // Impede acesso antes do término da aula.
             if (LocalDateTime.now().isBefore(fimAula)) {
 
                 throw new AccessDeniedException(
@@ -831,11 +1094,6 @@ public class AulaService {
 
             return;
         }
-
-
-        // ---------------------------------------------
-        // USUÁRIO NÃO AUTORIZADO
-        // ---------------------------------------------
 
         throw new AccessDeniedException(
                 "Usuário não autorizado."
